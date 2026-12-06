@@ -1,0 +1,81 @@
+version: '3.8'
+
+services:
+  db:
+    image: postgres:16-alpine
+    container_name: unifix_postgres
+    restart: always
+    environment:
+      POSTGRES_DB: unifix_secops
+      POSTGRES_USER: unifix_admin
+      POSTGRES_PASSWORD: CHANGE_ME
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./init.sql:/docker-entrypoint-initdb.d/init.sql
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U unifix_admin -d unifix_secops"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+    networks:
+      - secops_net
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: unifix_backend
+    restart: always
+    environment:
+      - DATABASE_URL=postgresql+asyncpg://unifix_admin:CHANGE_ME@db:5432/unifix_secops
+      - LOG_PATH=/app/logs/app.log
+      - CIDR_TARGETS=10.250.10.0/24,10.30.10.0/24,172.16.2.0/24,172.40.10.0/24,10.247.0.0/16
+      - SSH_USER=root
+      - SSH_PASSWORDS=CHANGE_ME
+      - NMAP_ARGS=-n -sn -PE -T4
+      - SCAN_INTERVAL_HOURS=24
+      - SCAN_CONCURRENCY=5
+      - ZERO_DAY_MAX_DAYS=14
+      - HEARTBEAT_SECONDS=15
+      - TELEMETRY_SECONDS=300
+      - AUTO_SCAN_ON_START=1
+      - TRIVY_TIMEOUT=10m
+    volumes:
+      - ./logs:/app/logs
+      - /var/run/docker.sock:/var/run/docker.sock
+      - trivy_cache:/root/.cache/trivy
+    ports:
+      - "8000:8000"
+    cap_add:
+      - NET_RAW
+      - NET_ADMIN
+    depends_on:
+      db:
+        condition: service_healthy
+    networks:
+      - secops_net
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: unifix_frontend
+    restart: always
+    ports:
+      - "80:80"
+    depends_on:
+      - backend
+    networks:
+      - secops_net
+
+volumes:
+  pgdata:
+    driver: local
+  trivy_cache:
+    driver: local
+
+networks:
+  secops_net:
+    driver: bridge
